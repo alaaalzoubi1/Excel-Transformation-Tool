@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: Excel-Transformation-Test
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 50MB
+      max-request-size: 50MB
+
+  server:
+    port: 8080
+
+  camel:
+    springboot:
+      name: ExcelTransformCamelContext
+      main-run-controller: true
+
+  springdoc:
+    api-docs:
+      path: /api-docs
+    swagger-ui:
+      path: /swagger-ui.html
+
+  logging:
+    level:
+      com.exceltransform: DEBUG
+      org.apache.camel: INFO
+
+  app:
+    excel:
+      max-rows: 100000
+      streaming-threshold: 10000
