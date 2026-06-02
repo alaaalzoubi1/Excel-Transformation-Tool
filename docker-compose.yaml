@@ -1,0 +1,19 @@
+
+services:
+  excel-transform-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: excel-transform-service
+    # Loads all variables from .env automatically
+    env_file:
+      - .env
+    ports:
+      - "${SERVER_PORT:-8080}:${SERVER_PORT:-8080}"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:${SERVER_PORT:-8080}/actuator/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
