@@ -15,14 +15,22 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * MapStruct mapper. Lives in the API layer — converts between API DTOs and domain models.
- * No business logic here — pure structural mapping.
+ * MapStruct mapper — converts between API DTOs and domain models.
+ *
+ * Accepts case-insensitive / underscore-insensitive values:
+ *   "BY_NAME", "by_name", "byName", "BYNAME" → all map to BY_NAME
+ *
+ * Defaults:
+ *   sheetsListConfigType → BY_NAME
+ *   direction            → HORIZONTAL
+ *   sheetsList null/empty → empty list (= all sheets, resolved by the parser)
  */
 @Mapper(componentModel = "spring")
 public interface TransformMapper {
 
     @Mapping(target = "sheetsListConfigType", source = "sheetsListConfigType", qualifiedByName = "toConfigType")
     @Mapping(target = "direction",            source = "direction",            qualifiedByName = "toDirection")
+    @Mapping(target = "sheetsList",           source = "sheetsList",           qualifiedByName = "toSheetsList")
     TransformConfig toDomain(TransformRequest request);
 
     default TransformResponse toResponse(TransformResult result) {
@@ -40,23 +48,36 @@ public interface TransformMapper {
 
     @Named("toConfigType")
     default TransformConfig.SheetsConfigType toConfigType(String value) {
-        if (value == null) throw new InvalidExcelFileException("sheetsListConfigType is required");
-        return switch (value.toUpperCase()) {
-            case "BY_NAME"  -> TransformConfig.SheetsConfigType.BY_NAME;
-            case "BY_INDEX" -> TransformConfig.SheetsConfigType.BY_INDEX;
+        if (value == null || value.isBlank()) {
+            return TransformConfig.SheetsConfigType.BY_NAME; // default
+        }
+        // Normalise: strip underscores, uppercase → "BYNAME" or "BYINDEX"
+        String normalised = value.toUpperCase().replace("_", "").replace("-", "");
+        return switch (normalised) {
+            case "BYNAME"  -> TransformConfig.SheetsConfigType.BY_NAME;
+            case "BYINDEX" -> TransformConfig.SheetsConfigType.BY_INDEX;
             default -> throw new InvalidExcelFileException(
-                    "Invalid sheetsListConfigType: '%s'. Use BY_NAME or BY_INDEX".formatted(value));
+                    "Invalid sheetsListConfigType: '%s'. Accepted values: BY_NAME, BY_INDEX".formatted(value));
         };
     }
 
     @Named("toDirection")
     default TransformConfig.ReadDirection toDirection(String value) {
-        if (value == null) throw new InvalidExcelFileException("direction is required");
-        return switch (value.toUpperCase()) {
+        if (value == null || value.isBlank()) {
+            return TransformConfig.ReadDirection.HORIZONTAL; // default
+        }
+        String normalised = value.toUpperCase().replace("_", "").replace("-", "");
+        return switch (normalised) {
             case "HORIZONTAL" -> TransformConfig.ReadDirection.HORIZONTAL;
             case "VERTICAL"   -> TransformConfig.ReadDirection.VERTICAL;
             default -> throw new InvalidExcelFileException(
-                    "Invalid direction: '%s'. Use HORIZONTAL or VERTICAL".formatted(value));
+                    "Invalid direction: '%s'. Accepted values: HORIZONTAL, VERTICAL".formatted(value));
         };
+    }
+
+    @Named("toSheetsList")
+    default List<String> toSheetsList(List<String> value) {
+        // null or empty → empty list signals "process all sheets"
+        return (value == null) ? List.of() : value;
     }
 }

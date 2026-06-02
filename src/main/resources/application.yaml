@@ -4,29 +4,30 @@ spring:
   servlet:
     multipart:
       enabled: true
-      max-file-size: 50MB
-      max-request-size: 50MB
+      max-file-size: ${MULTIPART_MAX_FILE_SIZE:50MB}
+      max-request-size: ${MULTIPART_MAX_REQUEST_SIZE:52MB}
 
-  server:
-    port: 8080
+server:
+  port: ${SERVER_PORT:8080}
 
-  camel:
-    springboot:
-      name: ExcelTransformCamelContext
-      main-run-controller: true
+camel:
+  springboot:
+    name: ${CAMEL_CONTEXT_NAME:ExcelTransformCamelContext}
+    main-run-controller: true
 
-  springdoc:
-    api-docs:
-      path: /api-docs
-    swagger-ui:
-      path: /swagger-ui.html
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
 
-  logging:
-    level:
-      com.exceltransform: DEBUG
-      org.apache.camel: INFO
+logging:
+  level:
+    com.exceltransform: ${LOG_LEVEL_APP:DEBUG}
+    org.apache.camel: ${LOG_LEVEL_CAMEL:INFO}
 
-  app:
-    excel:
-      max-rows: 100000
-      streaming-threshold: 10000
+app:
+  excel:
+    max-file-size-bytes: ${APP_EXCEL_MAX_FILE_SIZE_BYTES:52428800}
+    max-rows: ${APP_EXCEL_MAX_ROWS:100000}
+    streaming-threshold: ${APP_EXCEL_STREAMING_THRESHOLD:10000}

@@ -7,29 +7,24 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 
 import java.util.List;
-
 /**
  * API-facing DTO for the transformation configuration.
- * Deliberately separate from the domain model — API contract != domain model.
  */
 @Schema(description = "Excel transformation configuration")
 public record TransformRequest(
 
-        @Schema(description = "How to identify sheets: BY_NAME or BY_INDEX",
-                example = "BY_NAME", requiredMode = Schema.RequiredMode.REQUIRED)
-        @NotNull
+        @Schema(description = "How to identify sheets: BY_NAME or BY_INDEX. Default: BY_NAME",
+                example = "BY_NAME", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
         @JsonProperty("sheetsListConfigType")
         String sheetsListConfigType,
 
-        @Schema(description = "List of sheet names or indices to process",
-                example = "[\"Sheet1\", \"Sheet2\"]")
-        @NotEmpty
+        @Schema(description = "Sheet names or indices. Omit or leave empty to process ALL sheets.",
+                example = "[\"Sheet1\"]", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
         @JsonProperty("sheetsList")
         List<String> sheetsList,
 
-        @Schema(description = "Reading direction: HORIZONTAL or VERTICAL",
-                example = "HORIZONTAL")
-        @NotNull
+        @Schema(description = "Reading direction: HORIZONTAL or VERTICAL. Default: HORIZONTAL",
+                example = "HORIZONTAL", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
         @JsonProperty("direction")
         String direction,
 
@@ -43,7 +38,8 @@ public record TransformRequest(
         @JsonProperty("startCol")
         int startCol,
 
-        @Schema(description = "Specific column (horizontal) or row (vertical) indices to extract. Empty = all.")
+        @Schema(description = "Column (HORIZONTAL) or row (VERTICAL) indices to extract. Omit = all.",
+                requiredMode = Schema.RequiredMode.NOT_REQUIRED)
         @JsonProperty("requiredFieldsIndices")
         List<Integer> requiredFieldsIndices,
 
