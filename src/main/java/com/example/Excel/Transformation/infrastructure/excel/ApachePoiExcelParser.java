@@ -42,7 +42,6 @@ public class ApachePoiExcelParser implements ExcelParserPort {
         try (Workbook workbook = openWorkbook(file)) {
             List<Sheet> sheets = resolveSheets(workbook, config);
 
-            // ── Row-count check (O(sheets), no cell data loaded yet) ──────
             enforceRowLimit(sheets, config);
 
             List<SheetResult> results = sheets.stream()

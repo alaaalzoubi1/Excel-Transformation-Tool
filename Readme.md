@@ -218,7 +218,6 @@ mvn verify
 ## Design Decisions
 
 - **Clean Architecture ports & adapters** — the domain and use case layers have zero framework imports. You can swap Camel, POI, or Spring without touching business logic.
-- **Exchange properties over headers** — typed domain objects are passed as exchange properties (not headers) to avoid serialisation overhead inside the Camel pipeline.
 - **`handled(false)` in Camel error handlers** — domain exceptions are allowed to propagate to Spring's `@RestControllerAdvice` rather than being swallowed by Camel, giving consistent HTTP error responses.
 - **`CellValueExtractor` as a dedicated component** — isolates POI's complex cell-type switching from the main parser, making it independently testable.
 - **`Long` for whole numbers** — avoids `42.0` appearing in JSON responses for numeric Excel cells.
