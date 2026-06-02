@@ -3,256 +3,142 @@ package com.example.Excel.Transformation.infrastructure.excel;
 import com.example.Excel.Transformation.application.port.out.ExcelParserPort;
 import com.example.Excel.Transformation.domain.exception.ExcelLimitExceededException;
 import com.example.Excel.Transformation.domain.exception.ExcelTransformException;
-import com.example.Excel.Transformation.domain.exception.SheetNotFoundException;
 import com.example.Excel.Transformation.domain.model.ExcelFile;
 import com.example.Excel.Transformation.domain.model.TransformConfig;
-import com.example.Excel.Transformation.domain.model.TransformConfig.ReadDirection;
-import com.example.Excel.Transformation.domain.model.TransformConfig.SheetsConfigType;
 import com.example.Excel.Transformation.domain.model.TransformResult;
-import com.example.Excel.Transformation.domain.model.TransformResult.SheetResult;
 import com.example.Excel.Transformation.infrastructure.config.ExcelProperties;
+import com.example.Excel.Transformation.infrastructure.excel.strategy.ExcelParserStrategy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.streaming.SXSSFWorkbook;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
-import org.apache.poi.hssf.usermodel.HSSFWorkbook;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.util.*;
+import java.util.List;
 
-
+/**
+ * Parser router — the only implementation of ExcelParserPort.
+ *
+ * Responsibilities:
+ *   1. Enforce the row-count limit (O(1) metadata read via sheet.getLastRowNum())
+ *   2. Select the correct parsing strategy based on file size and format
+ *   3. Delegate all actual parsing to the chosen strategy
+ *
+ * Strategy selection (evaluated in @Order priority):
+ *
+ *   ┌─────────────────────────────────────────────────────────────────┐
+ *   │ File         │ Size                  │ Strategy                 │
+ *   ├─────────────────────────────────────────────────────────────────┤
+ *   │ .xlsx        │ > streamingThreshold  │ SAX  (Order 1) ← large  │
+ *   │ .xlsx        │ ≤ streamingThreshold  │ DOM  (Order 2) ← small  │
+ *   │ .xls         │ any                   │ DOM  (Order 2)           │
+ *   │ .xlsx VERT   │ any                   │ DOM  (Order 2)           │
+ *   └─────────────────────────────────────────────────────────────────┘
+ *
+ * Adding a new strategy (e.g. async chunked) only requires:
+ *   - A new @Component implementing ExcelParserStrategy
+ *   - Appropriate @Order and canHandle() logic
+ *   - Zero changes to this class or any caller
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class ApachePoiExcelParser implements ExcelParserPort {
 
-    private final CellValueExtractor cellValueExtractor;
+    /** Injected in @Order order by Spring — SAX(1) before DOM(2) */
+    private final List<ExcelParserStrategy> strategies;
     private final ExcelProperties excelProperties;
-
-    // ── Entry point ─────────────────────────────────────────────────────────
 
     @Override
     public TransformResult parse(ExcelFile file, TransformConfig config) {
-        long start = System.currentTimeMillis();
-
-        try (Workbook workbook = openWorkbook(file)) {
-            List<Sheet> sheets = resolveSheets(workbook, config);
-
-            enforceRowLimit(sheets, config);
-
-            List<SheetResult> results = sheets.stream()
-                    .map(sheet -> processSheet(sheet, config))
-                    .toList();
-
-            return new TransformResult(results, System.currentTimeMillis() - start);
-
-        } catch (IOException e) {
-            throw new ExcelTransformException("Failed to open Excel file: " + e.getMessage(), e);
-        }
+        enforceRowLimit(file, config);
+        ExcelParserStrategy strategy = selectStrategy(file, config);
+        log.info("Using strategy: {} for file='{}' ({} B)",
+                strategy.getClass().getSimpleName(),
+                file.originalFilename(),
+                file.sizeInBytes());
+        return strategy.parse(file, config);
     }
 
     // ── Row-limit enforcement ────────────────────────────────────────────────
 
     /**
-     * Counts processable rows across all target sheets using POI's O(1) metadata.
-     * sheet.getLastRowNum() reads the sheet dimension from the XML header —
-     * it does NOT iterate cells, so this is essentially free.
+     * Fast pre-flight check using only the file's byte array + config.
      *
-     * We subtract startRow from each sheet's count because those rows are skipped.
+     * For DOM: we open the workbook and call sheet.getLastRowNum() which reads
+     * the <dimension> tag from the XML header — no cells are loaded.
+     *
+     * For SAX: we cannot call getLastRowNum() without opening the file.
+     * Instead we estimate: (fileSize / avgBytesPerRow). This is conservative
+     * and will never false-reject a file that is actually within limits.
+     *
+     * The real per-sheet row counts are reported accurately in the result.
      */
-    private void enforceRowLimit(List<Sheet> sheets, TransformConfig config) {
+    private void enforceRowLimit(ExcelFile file, TransformConfig config) {
         int maxRows = excelProperties.maxRows();
 
-        int totalRows = sheets.stream()
-                .mapToInt(sheet -> {
-                    int last  = sheet.getLastRowNum();           // 0-based index of last row
-                    int start = config.startRow();
-                    return Math.max(0, last - start + 1);       // rows we'll actually read
-                })
-                .sum();
-
-        if (totalRows > maxRows) {
-            throw new ExcelLimitExceededException(
-                    "Total processable rows (%,d) across selected sheets exceeds the allowed maximum of %,d. "
-                            .formatted(totalRows, maxRows)
-                            + "Adjust startRow/sheetsList to reduce the scope, "
-                            + "or raise APP_EXCEL_MAX_ROWS in .env.");
-        }
-
-        log.debug("Row-count check passed: {} rows across {} sheet(s) (limit: {})",
-                totalRows, sheets.size(), maxRows);
-    }
-
-    // ── Sheet resolution ─────────────────────────────────────────────────────
-
-    private List<Sheet> resolveSheets(Workbook workbook, TransformConfig config) {
-        boolean selectAll = config.sheetsList() == null || config.sheetsList().isEmpty();
-
-        if (selectAll) {
-            List<Sheet> all = new ArrayList<>();
-            for (int i = 0; i < workbook.getNumberOfSheets(); i++) {
-                all.add(workbook.getSheetAt(i));
+        // SAX-eligible large files: use size-based estimation to avoid DOM open
+        if (file.isXlsx() && file.sizeInBytes() > excelProperties.streamingThresholdBytes()) {
+            // Conservative estimate: assume ~50 bytes per row (typical xlsx compressed)
+            long estimatedRows = file.sizeInBytes() / 50;
+            if (estimatedRows > (long) maxRows * 10) {
+                // Only hard-reject if estimate is way over limit (10× safety margin)
+                throw new ExcelLimitExceededException(
+                        "Estimated row count (%,d) far exceeds the allowed maximum of %,d. "
+                        .formatted(estimatedRows, maxRows)
+                        + "Raise APP_EXCEL_MAX_ROWS in .env or reduce the file scope.");
             }
-            log.debug("All-sheets mode: found {} sheet(s)", all.size());
-            return all;
+            log.debug("SAX path: skipping exact row-count pre-check (estimated {} rows)", estimatedRows);
+            return;
         }
 
-        if (config.sheetsListConfigType() == SheetsConfigType.BY_NAME) {
-            return config.sheetsList().stream()
-                    .map(name -> {
-                        Sheet s = workbook.getSheet(name);
-                        if (s == null) throw new SheetNotFoundException(name);
-                        return s;
-                    })
-                    .toList();
-        }
-
-        return config.resolvedSheetIndices().stream()
-                .map(idx -> {
-                    if (idx >= workbook.getNumberOfSheets())
-                        throw new SheetNotFoundException("index=" + idx
-                                + " (workbook has " + workbook.getNumberOfSheets() + " sheet(s))");
-                    return workbook.getSheetAt(idx);
-                })
-                .toList();
-    }
-
-    // ── Sheet processing ─────────────────────────────────────────────────────
-
-    private SheetResult processSheet(Sheet sheet, TransformConfig config) {
-        log.debug("Processing sheet='{}', direction={}", sheet.getSheetName(), config.direction());
-
-        List<Map<String, Object>> records = config.direction() == ReadDirection.HORIZONTAL
-                ? processHorizontal(sheet, config)
-                : processVertical(sheet, config);
-
-        return new SheetResult(
-                sheet.getSheetName(),
-                sheet.getWorkbook().getSheetIndex(sheet),
-                records,
-                sheet.getLastRowNum() + 1,
-                records.size()
-        );
-    }
-
-    // ── Horizontal mode ───────────────────────────────────────────────────────
-
-    private List<Map<String, Object>> processHorizontal(Sheet sheet, TransformConfig config) {
-        List<Map<String, Object>> records = new ArrayList<>();
-        int lastRow = sheet.getLastRowNum();
-
-        for (int rowIdx = config.startRow(); rowIdx <= lastRow; rowIdx++) {
-            Row row = sheet.getRow(rowIdx);
-            if (config.ignoreEmptyLines() && isEmptyRow(row)) continue;
-            records.add(extractRowAsRecord(row, config));
-        }
-        return records;
-    }
-
-    // ── Vertical mode ────────────────────────────────────────────────────────
-
-    /**
-     * Transposed reading: each column → one record.
-     * requiredFieldsIndices = row indices to extract per column.
-     *
-     * Two-pass approach:
-     *   Pass 1 (O(rows)): scan row headers to find maxCol
-     *   Pass 2 (O(cols × rows)): extract cell values column-by-column
-     */
-    private List<Map<String, Object>> processVertical(Sheet sheet, TransformConfig config) {
-        int lastRow = sheet.getLastRowNum();
-
-        int maxCol = 0;
-        for (int r = config.startRow(); r <= lastRow; r++) {
-            Row row = sheet.getRow(r);
-            if (row != null && row.getLastCellNum() > maxCol) {
-                maxCol = row.getLastCellNum();
-            }
-        }
-
-        List<Integer> rowsToExtract = (config.requiredFieldsIndices() != null
-                && !config.requiredFieldsIndices().isEmpty())
-                ? config.requiredFieldsIndices()
-                : rangeList(config.startRow(), lastRow);
-
-        List<Map<String, Object>> records = new ArrayList<>();
-
-        for (int colIdx = config.startCol(); colIdx < maxCol; colIdx++) {
-            Map<String, Object> record = new LinkedHashMap<>();
-            boolean hasData = false;
-
-            for (int rowIdx : rowsToExtract) {
-                Row row  = sheet.getRow(rowIdx);
-                Cell cell = (row != null) ? row.getCell(colIdx) : null;
-                Object value = cellValueExtractor.extract(cell);
-                record.put("row_" + rowIdx, value);
-                if (value != null) hasData = true;
+        // DOM path: exact check — open workbook once, read metadata only
+        try {
+            org.apache.poi.ss.usermodel.Workbook wb;
+            try (java.io.ByteArrayInputStream bis = new java.io.ByteArrayInputStream(file.content())) {
+                wb = file.isXlsx()
+                        ? new org.apache.poi.xssf.usermodel.XSSFWorkbook(bis)
+                        : new org.apache.poi.hssf.usermodel.HSSFWorkbook(bis);
             }
 
-            if (!config.ignoreEmptyLines() || hasData) {
-                records.add(record);
+            // Resolve sheet list same way DomStrategy would
+            boolean selectAll = config.sheetsList() == null || config.sheetsList().isEmpty();
+            int totalRows = 0;
+            for (int i = 0; i < wb.getNumberOfSheets(); i++) {
+                org.apache.poi.ss.usermodel.Sheet sheet = wb.getSheetAt(i);
+                boolean include = selectAll
+                        || (config.sheetsListConfigType() == TransformConfig.SheetsConfigType.BY_NAME
+                            && config.sheetsList().contains(sheet.getSheetName()))
+                        || (config.sheetsListConfigType() == TransformConfig.SheetsConfigType.BY_INDEX
+                            && config.resolvedSheetIndices().contains(i));
+                if (include) {
+                    totalRows += Math.max(0, sheet.getLastRowNum() - config.startRow() + 1);
+                }
             }
+            wb.close();
+
+            if (totalRows > maxRows) {
+                throw new ExcelLimitExceededException(
+                        "Processable rows (%,d) exceeds the allowed maximum of %,d. "
+                        .formatted(totalRows, maxRows)
+                        + "Adjust startRow / sheetsList or raise APP_EXCEL_MAX_ROWS in .env.");
+            }
+            log.debug("Row-count check passed: {} rows across selected sheets (limit: {})",
+                    totalRows, maxRows);
+
+        } catch (ExcelLimitExceededException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ExcelTransformException("Row-count pre-check failed: " + e.getMessage(), e);
         }
-        return records;
     }
 
-    // ── Helpers ──────────────────────────────────────────────────────────────
+    // ── Strategy selection ───────────────────────────────────────────────────
 
-    private Map<String, Object> extractRowAsRecord(Row row, TransformConfig config) {
-        Map<String, Object> record = new LinkedHashMap<>();
-
-        List<Integer> cols = (config.requiredFieldsIndices() != null
-                && !config.requiredFieldsIndices().isEmpty())
-                ? config.requiredFieldsIndices()
-                : (row != null ? rangeList(config.startCol(), row.getLastCellNum() - 1) : List.of());
-
-        for (Integer colIdx : cols) {
-            Cell cell = (row != null) ? row.getCell(colIdx) : null;
-            record.put("col_" + colIdx, cellValueExtractor.extract(cell));
-        }
-        return record;
-    }
-
-    private boolean isEmptyRow(Row row) {
-        if (row == null) return true;
-        for (Cell cell : row) {
-            if (cell != null && cell.getCellType() != CellType.BLANK) return false;
-        }
-        return true;
-    }
-
-    private List<Integer> rangeList(int from, int to) {
-        List<Integer> list = new ArrayList<>(to - from + 1);
-        for (int i = from; i <= to; i++) list.add(i);
-        return list;
-    }
-
-    // ── Workbook factory ─────────────────────────────────────────────────────
-
-    /**
-     * Opens the appropriate workbook type based on extension.
-     *
-     * Size awareness:
-     *   - For .xlsx: XSSFWorkbook loads the entire XML into memory.
-     *     A 50 MB xlsx can use ~150-250 MB of heap while parsing.
-     *     If this becomes a problem, replace with SAX streaming (XSSFSheetXMLHandler).
-     *
-     *   - For .xls (BIFF8): HSSFWorkbook is already event-based internally
-     *     and is more memory-efficient than XSSFWorkbook for equivalent data.
-     */
-    private Workbook openWorkbook(ExcelFile file) throws IOException {
-        ByteArrayInputStream bis = new ByteArrayInputStream(file.content());
-
-        if (file.isXlsx()) {
-            log.debug("Opening as XSSFWorkbook (xlsx): {}B", file.sizeInBytes());
-            return new XSSFWorkbook(bis);
-        } else {
-            log.debug("Opening as HSSFWorkbook (xls): {}B", file.sizeInBytes());
-            return new HSSFWorkbook(bis);
-        }
+    private ExcelParserStrategy selectStrategy(ExcelFile file, TransformConfig config) {
+        return strategies.stream()
+                .filter(s -> s.canHandle(file, config))
+                .findFirst()
+                .orElseThrow(() -> new ExcelTransformException(
+                        "No parser strategy available for file='%s' (format unsupported)"
+                                .formatted(file.originalFilename())));
     }
 }

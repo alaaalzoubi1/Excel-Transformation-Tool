@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service;
 public class TransformExcelService implements TransformExcelUseCase {
 
     private final ExcelParserPort  excelParser;
-    private final ExcelProperties  excelProperties;
+    private final ExcelProperties excelProperties;
 
     @Override
     public TransformResult transform(ExcelFile file, TransformConfig config) {

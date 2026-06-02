@@ -6,7 +6,6 @@ import com.example.Excel.Transformation.domain.exception.SheetNotFoundException;
 import com.example.Excel.Transformation.domain.model.ExcelFile;
 import com.example.Excel.Transformation.domain.model.TransformConfig;
 import com.example.Excel.Transformation.domain.model.TransformResult;
-import com.example.Excel.Transformation.infrastructure.config.ExcelProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
