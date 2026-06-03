@@ -131,7 +131,8 @@ com.exceltransform
 │   ├── dto/
 │   │   ├── request/       TransformRequest
 │   │   └── response/      TransformResponse · ErrorResponse
-│   └── mapper/            TransformMapper (MapStruct)
+│   ├── mapper/            TransformMapper (MapStruct)
+│   └── exception/         GlobalExceptionHandler
 ├── application
 │   ├── port/
 │   │   ├── in/            TransformExcelUseCase
@@ -145,7 +146,7 @@ com.exceltransform
     ├── camel/
     │   ├── processor/     ValidationProcessor · ExcelTransformProcessor
     │   └── route/         ExcelTransformRoute · ExchangeProperties
-    ├── config/            CamelConfig · OpenApiConfig · GlobalExceptionHandler
+    ├── config/            CamelConfig · OpenApiConfig 
     │                      ExcelProperties
     └── excel/
         ├── ApachePoiExcelParser      (router — implements ExcelParserPort)
