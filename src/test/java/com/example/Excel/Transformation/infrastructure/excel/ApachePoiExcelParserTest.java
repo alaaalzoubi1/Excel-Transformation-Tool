@@ -1,7 +1,5 @@
 package com.example.Excel.Transformation.infrastructure.excel;
 
-
-
 import com.example.Excel.Transformation.domain.exception.SheetNotFoundException;
 import com.example.Excel.Transformation.domain.model.ExcelFile;
 import com.example.Excel.Transformation.domain.model.TransformConfig;
@@ -10,6 +8,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 
 import java.util.List;
 import java.util.Map;
@@ -17,14 +17,13 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.*;
 
 @DisplayName("ApachePoiExcelParser")
+@SpringBootTest
 class ApachePoiExcelParserTest {
 
+    @Autowired
     private ApachePoiExcelParser parser;
 
-    @BeforeEach
-    void setUp() {
-        parser = new ApachePoiExcelParser(new CellValueExtractor(),new ExcelProperties(52428800,100_000,10000));
-    }
+
 
     // ── Helper ─────────────────────────────────────────────────────────────
 
